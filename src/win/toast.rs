@@ -8,8 +8,8 @@
 //! shows its own notice: a snip never ends in silence because of this setting.
 //!
 //! A click opens the snip again for drawing and saving, as Snipping Tool's notification does. The toast is clicked after this
-//! process may have ended, so the click is a protocol activation: Windows starts `hypersnip.exe --open hypersnip:snip/<id>`
-//! (registered under `HKCU\Software\Classes\hypersnip`), which hands it to the resident HyperSnip or opens it by itself. The
+//! process may have ended, so the click is a protocol activation: Windows starts `hypersnip-history.exe --open hypersnip-history:snip/<id>`
+//! (registered under `HKCU\Software\Classes\hypersnip-history`), which hands it to the resident HyperSnip or opens it by itself. The
 //! picture is a kept copy (`snip::kept`), found by the number alone.
 
 use std::path::{Path, PathBuf};
@@ -21,12 +21,12 @@ use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, R
 use windows::core::{HSTRING, PCWSTR};
 
 /// The ID the notifications go out under (and the name Settings › Notifications lists them by).
-pub const APP_ID: &str = "HyperSnip";
+pub const APP_ID: &str = "HyperSnipHistory";
 
 const ICON: &[u8] = include_bytes!("../../assets/hypersnip-256.png");
 
 /// Shows the notification: `title`, the `lines` under it (empty ones left out), and `image` (a PNG or JPEG file) as a picture in it; a click opens `launch`
-/// (a `hypersnip:` address). Blocking (the notification service): call it from a thread of its own.
+/// (a `hypersnip-history:` address). Blocking (the notification service): call it from a thread of its own.
 pub fn show(title: &str, lines: &[&str], image: Option<&Path>, launch: Option<&str>) -> Result<(), String> {
     // (a thread of ours, in the multithreaded apartment: nothing here waits by handing out window messages)
     unsafe {
@@ -89,7 +89,7 @@ fn icon_file() -> Option<PathBuf> {
     Some(path)
 }
 
-/// `HKCU\Software\Classes\AppUserModelId\HyperSnip`: the name and the icon Windows shows for the notifications.
+/// `HKCU\Software\Classes\AppUserModelId\HyperSnipHistory`: the name and the icon Windows shows for the notifications.
 fn register() -> Result<(), String> {
     let key_path = HSTRING::from(format!(r"Software\Classes\AppUserModelId\{APP_ID}"));
     let mut key = HKEY::default();
@@ -98,7 +98,7 @@ fn register() -> Result<(), String> {
     if r != ERROR_SUCCESS {
         return Err(format!("the notification ID could not be registered ({r:?})"));
     }
-    let mut ok = set(key, "DisplayName", "hypersnip");
+    let mut ok = set(key, "DisplayName", "HyperSnip History");
     if let Some(icon) = icon_file() {
         ok &= set(key, "IconUri", &icon.to_string_lossy());
     }
@@ -126,22 +126,22 @@ fn register() -> Result<(), String> {
     if ok { Ok(()) } else { Err("the notification activator could not be written".into()) }
 }
 
-/// `HKCU\Software\Classes\hypersnip`: the `hypersnip:` addresses a click on the notification opens start this program with
+/// `HKCU\Software\Classes\hypersnip-history`: the `hypersnip-history:` addresses a click on the notification opens start this program with
 /// `--open <address>`. Written again each time, so it follows the program when an update moves it.
 fn register_protocol() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("the program's path: {e}"))?;
     let command = format!("\"{}\" --open \"%1\"", exe.display());
     let mut ok = true;
     for (path, values) in [
-        (r"Software\Classes\hypersnip", vec![("", "URL:hypersnip"), ("URL Protocol", "")]),
-        (r"Software\Classes\hypersnip\shell\open\command", vec![("", command.as_str())]),
+        (r"Software\Classes\hypersnip-history", vec![("", "URL:hypersnip-history"), ("URL Protocol", "")]),
+        (r"Software\Classes\hypersnip-history\shell\open\command", vec![("", command.as_str())]),
     ] {
         let key_path = HSTRING::from(path);
         let mut key = HKEY::default();
         // SAFETY: the strings outlive the calls; the key is closed below.
         let r = unsafe { RegCreateKeyExW(HKEY_CURRENT_USER, &key_path, None, None, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, None, &mut key, None) };
         if r != ERROR_SUCCESS {
-            return Err(format!("the hypersnip: address could not be registered ({r:?})"));
+            return Err(format!("the hypersnip-history: address could not be registered ({r:?})"));
         }
         for (name, value) in values {
             ok &= set(key, name, value);
@@ -150,7 +150,7 @@ fn register_protocol() -> Result<(), String> {
             let _ = RegCloseKey(key);
         }
     }
-    if ok { Ok(()) } else { Err("the hypersnip: address could not be written".into()) }
+    if ok { Ok(()) } else { Err("the hypersnip-history: address could not be written".into()) }
 }
 
 fn set(key: HKEY, name: &str, value: &str) -> bool {
@@ -182,8 +182,8 @@ mod tests {
 
     #[test]
     fn a_click_opens_the_snip_through_its_address() {
-        let x = toast_xml("Copied", &["12 x 8", "Click"], None, Some("hypersnip:snip/12"));
-        assert!(x.starts_with("<toast launch=\"hypersnip:snip/12\">"), "{x}");
+        let x = toast_xml("Copied", &["12 x 8", "Click"], None, Some("hypersnip-history:snip/12"));
+        assert!(x.starts_with("<toast launch=\"hypersnip-history:snip/12\">"), "{x}");
         assert_eq!(x.matches("<text>").count(), 3);
         assert!(!toast_xml("Copied", &[], None, None).contains("launch"));
     }

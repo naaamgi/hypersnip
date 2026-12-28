@@ -3239,8 +3239,10 @@ name = "hypersnip"
 version = "0.2.4"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "embed-resource",
  "env_logger",
+ "flate2",
  "futures",
  "gif",
  "gpui-kit",

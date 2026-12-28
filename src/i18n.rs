@@ -27,9 +27,27 @@ pub fn init(arg: Option<&str>) {
         _ => system_tag().unwrap_or_else(|| "en".into()),
     };
     let code = match_tag(&tag);
-    let table = code.and_then(|c| LOCALES.iter().find(|l| l.0 == c)).and_then(|l| parse(l.1));
+    let mut table = code.and_then(|c| LOCALES.iter().find(|l| l.0 == c)).and_then(|l| parse(l.1));
+    if code == Some("ko-KR") && let Some(table) = &mut table {
+        for &(key, text) in HISTORY_KO {
+            table.entry(key_id(key)).or_insert(text);
+        }
+    }
     let _ = ACTIVE.set(Active { table });
 }
+
+// Keep the fork's additional texts separate from the upstream translation files. An upstream translation takes precedence.
+const HISTORY_KO: &[(&str, &str)] = &[
+    ("Editable snip history", "다시 편집할 수 있는 캡처 기록"),
+    ("Saves the entire screen, including areas outside your selection, and your edits on this PC. Press , for older snips and . for newer ones. Turning this off keeps existing records.", "선택 영역 밖을 포함한 전체 화면과 편집 내용을 이 PC에 저장합니다. 캡처 중에 쉼표(,)로 이전 기록, 마침표(.)로 다음 기록을 엽니다. 꺼도 기존 기록은 남습니다."),
+    ("Maximum history entries", "최대 보관 개수"),
+    ("Lowering the limit removes the oldest records when you click Apply. Images saved separately are kept.", "개수를 줄이고 적용을 누르면 가장 오래된 기록부터 삭제합니다. 따로 저장한 이미지는 유지합니다."),
+    ("Apply", "적용"),
+    ("Could not save history settings. Try again.", "기록 설정을 저장하지 못했습니다. 다시 시도하세요."),
+    ("Could not save editable snip history", "편집 가능한 캡처 기록을 저장하지 못했습니다"),
+    ("No snips available for this display layout", "현재 화면 배치에서 열 수 있는 캡처 기록이 없습니다"),
+    ("Opening snip history…", "캡처 기록을 여는 중…"),
+];
 
 /// The locale file for a language tag: the exact tag ("pt-BR"), then the language alone ("ru" for "ru-RU"). `None` is
 /// English. Turkish has no file: its texts are still the English keys. Chinese has two scripts: a tag like
@@ -172,6 +190,9 @@ mod tests {
             .into_iter()
             .map(|e| (u32::from_str_radix(&e.id, 16).unwrap(), e.en))
             .collect();
+        for &(key, translation) in HISTORY_KO {
+            assert_eq!(placeholders(&src[&key_id(key)]), placeholders(translation));
+        }
         for (code, json) in LOCALES {
             let table = parse(json).unwrap_or_else(|| panic!("{code} does not parse"));
             for (id, text) in table {

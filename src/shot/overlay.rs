@@ -58,6 +58,7 @@ impl OverlayView {
     }
 
     fn moved(&mut self, pos: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
+        if self.state.read(cx).loading { return; }
         if self.pointer != Some(pos) {
             self.pointer = Some(pos);
             cx.notify();
@@ -79,6 +80,7 @@ impl OverlayView {
     }
 
     fn pressed(&mut self, pos: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
+        if self.state.read(cx).loading { return; }
         if self.annotating(cx) {
             let p = self.to_screen_f(pos, cx);
             super::annot_pointer(Ptr::Down, p, shift, cx);
@@ -93,6 +95,7 @@ impl OverlayView {
     }
 
     fn released(&mut self, pos: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
+        if self.state.read(cx).loading { return; }
         if self.annotating(cx) {
             let p = self.to_screen_f(pos, cx);
             super::annot_pointer(Ptr::Up, p, shift, cx);
@@ -136,6 +139,12 @@ impl Render for OverlayView {
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         let accent_colour = accent(cx);
+        let current = self.state.read(cx).sources[self.ix].image.clone();
+        if !Arc::ptr_eq(&self.image, &current) {
+            self.release_picture(window);
+            self.image = current;
+            self.last = None;
+        }
         let (m, target, limit, mode, dragging, annotating, layer, handles) = {
             let st = self.state.read(cx);
             let m = st.model.monitors()[self.ix];
@@ -196,6 +205,11 @@ impl Render for OverlayView {
         }
         if let Some(layer) = layer {
             root = root.child(layer).children(handles);
+        }
+        if let Some(badge) = &self.state.read(cx).badge {
+            root = root.child(div().absolute().bottom(px(18.)).left(px(16.)).rounded(px(8.))
+                .bg(hsla(0., 0., 0., 0.82)).px(px(12.)).py(px(6.)).text_size(px(13.))
+                .text_color(white()).child(badge.clone()));
         }
         if let Some(at) = self.pointer {
             root = root.children(cross_at(at));

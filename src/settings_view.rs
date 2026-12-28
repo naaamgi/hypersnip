@@ -69,6 +69,10 @@ pub struct SettingsView {
     focus: FocusHandle,
     /// Counts changes, so that only the last of a burst is written.
     save_gen: u64,
+    /// Stepping past a lower count must not remove any snips until Apply.
+    proposed_limit: Option<usize>,
+    saving_history: bool,
+    history_error: bool,
     /// HyperGlass behind the window when rustyfiles' backdrop is HyperGlass, as rustyfiles' and HyperTask's windows have it: Mica while
     /// the engine starts (or when it can't), then a transparent window over the glass.
     glass: Glass,
@@ -104,9 +108,12 @@ impl SettingsView {
             this.apply_look(window, cx);
         }));
         // the window closing is the end of the program when there is no hotkey to hold
-        cx.on_release(|_, cx| {
+        cx.on_release(|this, cx| {
             cx.remove_global::<SettingsWindow>();
-            crate::settings_closed(cx);
+            // Let a pending Apply finish even if the user closes the window immediately.
+            if !this.saving_history {
+                crate::settings_closed(cx);
+            }
         })
         .detach();
         // what the registry says about "start with Windows" is the truth, not what was stored
@@ -121,7 +128,11 @@ impl SettingsView {
             }
         })
         .detach();
-        let mut view = SettingsView { folder, capturing: false, focus: cx.focus_handle(), save_gen: 0, glass: Glass::default(), glass_wanted: false, glass_applied: false, _subs: subs };
+        let mut view = SettingsView {
+            folder, capturing: false, focus: cx.focus_handle(), save_gen: 0,
+            proposed_limit: None, saving_history: false, history_error: false,
+            glass: Glass::default(), glass_wanted: false, glass_applied: false, _subs: subs,
+        };
         view.start_glass(hwnd, look.glass, look.palette.dark, window, cx);
         view
     }
@@ -216,6 +227,54 @@ impl SettingsView {
                 && let Err(e) = cx.background_executor().spawn(async move { settings::save(&s) }).await
             {
                 log::warn!("the settings could not be written: {e}");
+            }
+        })
+        .detach();
+    }
+
+    /// History can include private information. Only enable it or prune old records after the user choice reaches disk.
+    fn save_history(&mut self, enabled: bool, limit: usize, cx: &mut Context<Self>) {
+        if self.saving_history {
+            return;
+        }
+        let mut next = cx.global::<Settings>().clone();
+        next.history_enabled = enabled;
+        next.history_limit = limit;
+        self.saving_history = true;
+        self.history_error = false;
+        self.save_gen += 1;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let saved = cx.background_executor().spawn(async move {
+                if let Err(e) = settings::save(&next) {
+                    log::warn!("the history settings could not be written: {e}");
+                    return false;
+                }
+                crate::history::set_limit(next.active_history_limit());
+                true
+            }).await;
+            if saved {
+                cx.update(|cx| {
+                    cx.update_global::<Settings, _>(|s, _| {
+                        s.history_enabled = enabled;
+                        s.history_limit = limit;
+                    });
+                    cx.refresh_windows();
+                });
+            }
+            if this.update(cx, |this, cx| {
+                this.saving_history = false;
+                this.history_error = !saved;
+                if saved {
+                    this.proposed_limit = None;
+                }
+                cx.notify();
+            }).is_err() {
+                cx.update(|cx| {
+                    if !is_open(cx) {
+                        crate::settings_closed(cx);
+                    }
+                });
             }
         })
         .detach();
@@ -376,6 +435,30 @@ impl Render for SettingsView {
         };
         let quality = h_flex().gap(px(6.)).items_center().child(step("q-down", "−", -5)).child(div().w(px(34.)).flex().justify_center().child(s.quality.to_string())).child(step("q-up", "+", 5));
 
+        let limit = self.proposed_limit.unwrap_or(s.history_limit);
+        let adjust = |id: &'static str, label: &'static str, delta: isize| {
+            let can_adjust = !self.saving_history && if delta < 0 { limit > 1 } else { limit < settings::MAX_HISTORY_LIMIT };
+            chip(id, label, false, &look).when(!can_adjust, |d| d.opacity(0.35)).on_click(cx.listener(move |this, _, _, cx| {
+                if !this.saving_history {
+                    let saved = cx.global::<Settings>().history_limit;
+                    let n = this.proposed_limit.unwrap_or(saved).saturating_add_signed(delta).clamp(1, settings::MAX_HISTORY_LIMIT);
+                    this.proposed_limit = (n != saved).then_some(n);
+                    cx.notify();
+                }
+            }))
+        };
+        // Reserve the same room for Apply while inactive so the step buttons don't jump below their label on the first click.
+        let can_apply = self.proposed_limit.is_some() && !self.saving_history;
+        let history_limit = h_flex().flex_wrap().justify_end().gap(px(6.)).items_center()
+            .child(adjust("history-down-ten", "−10", -10))
+            .child(adjust("history-down", "−", -1))
+            .child(div().w(px(34.)).flex().justify_center().child(limit.to_string()))
+            .child(adjust("history-up", "+", 1))
+            .child(adjust("history-up-ten", "+10", 10))
+            .child(chip("history-apply", text::history_apply(), can_apply, &look)
+                .when(!can_apply, |d| d.opacity(0.35))
+                .when(can_apply, |d| d.on_click(cx.listener(move |this, _, _, cx| this.save_history(true, limit, cx)))));
+
         let hotkey_label: SharedString = if self.capturing {
             text::hotkey_prompt().into()
         } else if s.hotkey.is_empty() {
@@ -457,6 +540,16 @@ impl Render for SettingsView {
                         &look,
                         switch("autosave", s.autosave, &look, cx, |this, cx| this.change(cx, |s| s.autosave = !s.autosave)),
                     ))
+                    .child(row(
+                        text::history_enabled(),
+                        Some(if self.history_error { text::history_settings_failed() } else { text::history_enabled_hint() }),
+                        &look,
+                        switch("history-enabled", s.history_enabled, &look, cx, |this, cx| {
+                            let s = cx.global::<Settings>();
+                            this.save_history(!s.history_enabled, s.history_limit, cx);
+                        }),
+                    ))
+                    .when(s.history_enabled, |d| d.child(row(text::history_limit(), Some(text::history_limit_hint()), &look, history_limit)))
                     .child(row(
                         text::instant(),
                         Some(text::instant_hint()),

@@ -7,7 +7,7 @@
 //! * the global hotkey of the settings, held by the resident process (it has no tray icon), and the delay buttons of the settings window;
 //! * `hypersnip.exe --snip`: asks the resident one over the single-instance pipe (`win::single`); when none runs, a process of its own
 //!   does one snip and ends when it is over ([`run_standalone`]). rustyfiles' Win+Shift+S starts it this way.
-//! * a click on the Windows notification: `hypersnip.exe --open hypersnip:snip/<id>` opens that snip again ([`revisit`]), the same way.
+//! * a click on the Windows notification: `hypersnip.exe --open hypersnip-history:snip/<id>` opens that snip again ([`revisit`]), the same way.
 //!
 //! WHAT RUNS WHEN. Nothing exists until a snip is asked for: no thread, no hook, no window, no memory. A snip is: one thread takes the
 //! picture of every monitor (`BitBlt`, tens of milliseconds) and ends; the pictures live inside the textures the overlays draw (once:
@@ -48,7 +48,8 @@
 mod annot_bar;
 mod annotate;
 mod bar;
-mod finish;
+pub(crate) mod finish;
+mod replay;
 mod notice;
 mod ocr_view;
 mod overlay;
@@ -106,6 +107,8 @@ pub struct State {
     pub annot: Option<Annot>,
     /// The toolbar's GIF switch: the chosen region is recorded instead of snipped (`recording.rs`). Off at every new snip.
     pub gif: bool,
+    loading: bool,
+    badge: Option<String>,
 }
 
 impl State {
@@ -129,6 +132,7 @@ struct Session {
     _tasks: Vec<Task<()>>,
     /// The hook that takes the keys from the program underneath; it goes off with the session.
     _keys: Option<KeyGrab>,
+    browser: replay::Browser,
 }
 
 impl Global for Session {}
@@ -185,7 +189,7 @@ fn work_end(cx: &mut App) {
     ended(cx);
 }
 
-/// `--open hypersnip:snip/<id>` with no resident HyperSnip (a click on an old Windows notification): the process is only the
+/// `--open hypersnip-history:snip/<id>` with no resident HyperSnip (a click on an old Windows notification): the process is only the
 /// snip opened again, and ends after it.
 pub fn run_standalone_open(id: u64, cx: &mut App) {
     STANDALONE.store(true, Ordering::Relaxed);
@@ -237,7 +241,7 @@ pub fn start(cx: &mut App) {
     start_with(None, cx);
 }
 
-/// A click on the Windows notification (`--open hypersnip:snip/<id>`): the kept snip `id` comes back for drawing and saving, as
+/// A click on the Windows notification (`--open hypersnip-history:snip/<id>`): the kept snip `id` comes back for drawing and saving, as
 /// Snipping Tool's notification opens its editor (asked for on Discord, 2026-12-20). The screen is captured as for a snip, the
 /// picture is laid in the middle of the monitor under the pointer, and that rectangle is chosen with the drawing tools open (whatever
 /// the setting that copies at once says). A smaller region of it can still be drawn, and Copy, Save and Enter work as after a snip.
@@ -439,6 +443,13 @@ fn begin(captured: Captured, chosen: Option<Rect>, cx: &mut App) {
     if sources.len() != monitors.len() {
         return fail(&format!("{} pictures for {} monitors", sources.len(), monitors.len()), &monitors, cx);
     }
+    // HDR and SDR captures may have completed in a different monitor order.
+    for (i, monitor) in monitors.iter().enumerate() {
+        let Some(j) = sources.iter().position(|s| s.rect == monitor.rect) else {
+            return fail("the monitor layout changed during capture", &monitors, cx);
+        };
+        sources.swap(i, j);
+    }
     let infos = crate::win::monitors::list();
     let pointer = crate::snip::place::cursor();
     let on = plan::toolbar_monitor(pointer, &monitors);
@@ -447,7 +458,7 @@ fn begin(captured: Captured, chosen: Option<Rect>, cx: &mut App) {
     if let Some(p) = pointer {
         model.pointer_moved(p);
     }
-    let state = cx.new(|_| State { model, sources: sources.clone(), annot: None, gif: false });
+    let state = cx.new(|_| State { model, sources: sources.clone(), annot: None, gif: false, loading: false, badge: replay::initial_badge() });
 
     let mut overlays = Vec::new();
     let mut placed: Vec<(isize, Rect)> = Vec::new();
@@ -471,27 +482,16 @@ fn begin(captured: Captured, chosen: Option<Rect>, cx: &mut App) {
     // the sources are held by the state and the views; this local copy is not needed any more
     drop(sources);
 
-    let bar = plan::toolbar_rect(&monitors[on], plan::toolbar_width(toolbar::labels_width(cx)));
-    let (bx, by, bw, bh) = crate::win::monitors::logical_bounds(bar, monitors[on].scale);
-    let toolbar_hwnd_and_handle = if chosen.is_some() {
-        None
-    } else {
-        let opts = hidden_popup(bx, by, bw, bh, display_of(&monitors[on], &infos, cx), WindowBackgroundAppearance::Transparent);
-        let st = state.clone();
-        match cx.open_window_sync(opts, move |window, cx| cx.new(|cx| ToolbarView::new(st, window, cx))) {
-            Ok(h) => h.update(cx, |_, window, _| hwnd_of(window)).ok().map(|hwnd| (hwnd, h)),
-            Err(e) => {
-                log::warn!("snip: the toolbar could not be made: {e:#}");
-                None
-            }
-        }
-    };
+    let (bar, toolbar_hwnd_and_handle) = selection_bar(&state, &monitors, &infos, on, chosen.is_some(), cx);
     let toolbar = toolbar_hwnd_and_handle.as_ref().map(|(_, h)| *h);
     let toolbar_hwnd = toolbar_hwnd_and_handle.map(|(hwnd, _)| hwnd);
 
     // The keys: taken away from the program underneath by a hook for those keys while the overlay is up. If the hook cannot be
     // installed Escape's state is looked at instead (and the key then also reaches the other program).
     let grab = KeyGrab::start();
+    if cx.global::<Settings>().active_history_limit() > 0 && let Some(k) = &grab {
+        k.enable_history();
+    }
     if grab.is_none() {
         log::warn!("snip: the key hook could not be installed; Escape cancels but also reaches the program underneath, and Tab and F do nothing");
     }
@@ -508,7 +508,11 @@ fn begin(captured: Captured, chosen: Option<Rect>, cx: &mut App) {
                 if !cx.has_global::<Session>() {
                     return false;
                 }
-                let annotating = is_annotating(cx);
+                let steps = cx.global::<Session>()._keys.as_ref().map(KeyGrab::take_history).unwrap_or_default();
+                if !steps.is_empty() {
+                    replay::navigate(steps, cx);
+                }
+                let annotating = is_annotating(cx) || replay::loading(cx);
                 if annotating {
                     guard.annotating();
                     crate::snip::keys::beat();
@@ -568,7 +572,7 @@ fn begin(captured: Captured, chosen: Option<Rect>, cx: &mut App) {
             }
         }
     });
-    cx.set_global(Session { state, overlays, toolbar, annot_bar: None, _tasks: vec![keys], _keys: grab });
+    cx.set_global(Session { state, overlays, toolbar, annot_bar: None, _tasks: vec![keys], _keys: grab, browser: replay::Browser::default() });
     #[cfg(debug_assertions)]
     crate::testhook::run(cx);
 
@@ -612,6 +616,27 @@ fn begin(captured: Captured, chosen: Option<Rect>, cx: &mut App) {
     .detach();
 }
 
+fn selection_bar(state: &Entity<State>, monitors: &[Monitor], infos: &[MonitorInfo], on: usize, chosen: bool, cx: &mut App)
+    -> (Rect, Option<(isize, WindowHandle<ToolbarView>)>)
+{
+    let bar = plan::toolbar_rect(&monitors[on], plan::toolbar_width(toolbar::labels_width(cx)));
+    let (bx, by, bw, bh) = crate::win::monitors::logical_bounds(bar, monitors[on].scale);
+    let toolbar_hwnd_and_handle = if chosen {
+        None
+    } else {
+        let opts = hidden_popup(bx, by, bw, bh, display_of(&monitors[on], infos, cx), WindowBackgroundAppearance::Transparent);
+        let st = state.clone();
+        match cx.open_window_sync(opts, move |window, cx| cx.new(|cx| ToolbarView::new(st, window, cx))) {
+            Ok(h) => h.update(cx, |_, window, _| hwnd_of(window)).ok().map(|hwnd| (hwnd, h)),
+            Err(e) => {
+                log::warn!("snip: the toolbar could not be made: {e:#}");
+                None
+            }
+        }
+    };
+    (bar, toolbar_hwnd_and_handle)
+}
+
 /// Tab: snapping to windows on or off.
 fn toggle_snap(cx: &mut App) {
     if let Some(state) = cx.try_global::<Session>().map(|s| s.state.clone()) {
@@ -632,6 +657,8 @@ pub(crate) fn test_step(step: crate::testhook::Step, cx: &mut App) {
             s.model.pointer_moved((x, y));
             cx.notify();
         }),
+        Step::Previous => replay::navigate(vec![crate::snip::keys::HistoryKey::Previous], cx),
+        Step::Next => replay::navigate(vec![crate::snip::keys::HistoryKey::Next], cx),
         Step::Tab => toggle_snap(cx),
         Step::Full => {
             full_screen(cx);
@@ -678,7 +705,7 @@ pub(crate) fn test_step(step: crate::testhook::Step, cx: &mut App) {
 /// F: the screen under the pointer is chosen. Always false now: the session goes on (annotating) instead of ending.
 fn full_screen(cx: &mut App) -> bool {
     let Some(state) = cx.try_global::<Session>().map(|s| s.state.clone()) else { return false };
-    if state.read(cx).annot.is_some() {
+    if state.read(cx).annot.is_some() || replay::loading(cx) {
         return false;
     }
     match state.update(cx, |s, _| s.model.full_screen()) {
@@ -700,7 +727,7 @@ pub(crate) fn select(region: Rect, cx: &mut App) {
 /// `tools`: the drawing tools open whatever the setting says (a kept snip opened again is opened to be drawn on).
 fn select_with(region: Rect, tools: bool, cx: &mut App) {
     let Some(state) = cx.try_global::<Session>().map(|s| s.state.clone()) else { return };
-    if state.read(cx).annot.is_some() {
+    if state.read(cx).annot.is_some() || replay::loading(cx) {
         return;
     }
     // (the toolbar's GIF switch: the region is recorded; a recording that is on already keeps the region a snip)
@@ -723,6 +750,10 @@ fn select_with(region: Rect, tools: bool, cx: &mut App) {
         s.annot = Some(Annot::new(region, limit, m.scale));
         cx.notify();
     });
+    show_annot_bar(state, region, m, cx);
+}
+
+fn show_annot_bar(state: Entity<State>, region: Rect, m: Monitor, cx: &mut App) {
     // the mode toolbar goes (its modes were for choosing)
     let old = cx.update_global::<Session, _>(|s, _| s.toolbar.take());
     if let Some(h) = old {
@@ -854,6 +885,12 @@ enum Finish {
 
 /// A command of the session, from a key, a button or the test script.
 pub(crate) fn annot_command(cmd: Command, cx: &mut App) {
+    if replay::loading(cx) {
+        if matches!(cmd, Command::Escape) {
+            cancel(cx);
+        }
+        return;
+    }
     let Some(state) = cx.try_global::<Session>().map(|s| s.state.clone()) else { return };
     match cmd {
         Command::Copy => return finish_annot(Finish::CopyOnly, cx),
@@ -915,6 +952,12 @@ pub(crate) fn annot_command(cmd: Command, cx: &mut App) {
 
 /// A button of the annotation bar.
 pub(crate) fn annot_do(action: BarAction, cx: &mut App) {
+    if replay::loading(cx) {
+        if matches!(action, BarAction::Close) {
+            cancel(cx);
+        }
+        return;
+    }
     let Some(state) = cx.try_global::<Session>().map(|s| s.state.clone()) else { return };
     match action {
         BarAction::Tool(t) => annot_command(Command::Tool(t), cx),
@@ -997,16 +1040,17 @@ fn pin_annot(cx: &mut App) {
     });
     let Some((region, items, connect_steps)) = taken else { return };
     let Some(session) = close_session(cx) else { return };
-    let (sources, monitors) = {
-        let st = session.state.read(cx);
-        (st.sources.clone(), st.model.monitors().to_vec())
-    };
+    let limit = cx.global::<Settings>().active_history_limit();
+    let (sources, monitors, history) = replay::take(&session.state, region, limit, cx);
     drop(session);
     let on = plan::notice_monitor(&region, &monitors);
     work_begin();
     let (tx, rx) = futures::channel::oneshot::channel();
     let spawned = std::thread::Builder::new().name("hypersnip-pin".into()).spawn(move || {
         let frame = finish::crop_annotated(&sources, region, &items, connect_steps);
+        if frame.is_some() {
+            replay::save(history, &sources, limit);
+        }
         drop(sources);
         let _ = tx.send(frame);
     });
@@ -1126,10 +1170,8 @@ fn take(region: Rect, cx: &mut App) {
 /// can pick any folder on the fly without changing the default save directory.
 fn take_items(region: Rect, items: Vec<Item>, connect_steps: bool, autosave: Option<bool>, save_as: bool, cx: &mut App) {
     let Some(session) = close_session(cx) else { return };
-    let (sources, monitors) = {
-        let st = session.state.read(cx);
-        (st.sources.clone(), st.model.monitors().to_vec())
-    };
+    let limit = cx.global::<Settings>().active_history_limit();
+    let (sources, monitors, history) = replay::take(&session.state, region, limit, cx);
     drop(session);
     let on = plan::notice_monitor(&region, &monitors);
     let mut settings = cx.try_global::<Settings>().cloned().unwrap_or_default();
@@ -1151,8 +1193,6 @@ fn take_items(region: Rect, items: Vec<Item>, connect_steps: bool, autosave: Opt
             None
         };
         let mut made = finish::run(&sources, region, &items, connect_steps, &settings, &out);
-        // (the pictures go with this thread: the memory is back before the notice has been read)
-        drop(sources);
         let mut picked_dir = None;
         if save_as && let Some(f) = &made.file {
             let default_name = crate::snip::save::file_name(&out.stem, f.ext, &crate::snip::save::local_time());
@@ -1166,6 +1206,10 @@ fn take_items(region: Rect, items: Vec<Item>, connect_steps: bool, autosave: Opt
                 made.outcome.saved = Some(res);
             }
         }
+        if made.outcome.copied.is_ok() || matches!(made.outcome.saved, Some(Ok(_))) {
+            replay::save(history, &sources, limit);
+        }
+        drop(sources);
         let _ = tx.send((made, picked_dir, ocr_frame));
     });
     if let Err(e) = spawned {

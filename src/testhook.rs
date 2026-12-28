@@ -23,6 +23,8 @@ use crate::rect::Rect;
 pub enum Step {
     Point(i32, i32),
     Tab,
+    Previous,
+    Next,
     Full,
     Take(Rect),
     Select(Rect),
@@ -73,6 +75,8 @@ pub fn parse(text: &str) -> Vec<Step> {
                 ("take", [l, t, r, b]) => Some(Step::Take(Rect::new(*l, *t, *r, *b))),
                 ("select", [l, t, r, b]) => Some(Step::Select(Rect::new(*l, *t, *r, *b))),
                 ("tab", _) => Some(Step::Tab),
+                ("previous", _) => Some(Step::Previous),
+                ("next", _) => Some(Step::Next),
                 ("full", _) => Some(Step::Full),
                 ("cancel", _) => Some(Step::Cancel),
                 ("wait", _) => Some(Step::Wait),

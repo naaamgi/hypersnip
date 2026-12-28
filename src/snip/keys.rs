@@ -1,11 +1,12 @@
-//! The keys of the snip overlay (Escape, Tab, F), taken away from the program under it.
+//! The keys of the snip overlay (Escape, Tab, F and optional history navigation), taken away from the program under it.
 //!
 //! The overlay's windows never take the keyboard (see `place.rs`), so the program the user was in still has it. Reading a key from the
 //! keyboard's state only OBSERVES it: the same Escape would also cancel the dialog, abandon the rename or leave the full-screen video
 //! underneath, and a Tab would move that program's focus. So while an overlay is up this holds a low-level keyboard hook that does two
-//! things with THREE keys: it reports a fresh press of a plain Escape (cancel), Tab (snap to windows on or off) or F (the whole
+//! things with three keys: it reports a fresh press of a plain Escape (cancel), Tab (snap to windows on or off) or F (the whole
 //! screen) to the snip, and it swallows that press (and its repeats and its release) so that nobody else sees it. Every other key, and
 //! these keys with Ctrl, Alt or a Windows key down (Alt+Tab is the system's), pass untouched; nothing is recorded.
+//! With history enabled, plain comma and period step through previous snips in either phase. They stay text while typing.
 //!
 //! The hook has a thread of its own (a hook is called on the thread that installed it, and a busy interface thread would hold up the
 //! keyboard of the whole system), exists only while a [`KeyGrab`] is alive, and goes with it. A key that is already down when the
@@ -214,6 +215,67 @@ pub struct Mods {
     pub altgr: bool,
 }
 
+/// Unlike F or Tab, repeated taps count and their order matters at either end of the history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryKey {
+    Previous,
+    Next,
+}
+
+impl HistoryKey {
+    fn of_vk(vk: u32) -> Option<Self> {
+        match vk {
+            0xBC => Some(Self::Previous), // VK_OEM_COMMA
+            0xBE => Some(Self::Next), // VK_OEM_PERIOD
+            _ => None,
+        }
+    }
+}
+
+struct HistoryKeys {
+    state: [KeyState; 2],
+    steps: VecDeque<HistoryKey>,
+}
+
+impl HistoryKeys {
+    fn new(down_now: impl Fn(u32) -> bool) -> Self {
+        Self { state: [0xBC, 0xBE].map(|vk| KeyState::new(down_now(vk))), steps: VecDeque::new() }
+    }
+
+    /// A held key stays with whoever got its first press, even across typing and selection changes.
+    fn on_key(&mut self, key: HistoryKey, down: bool, typing: bool, mods: Mods, live: bool) -> bool {
+        let state = &mut self.state[key as usize];
+        if !live {
+            *state = KeyState::new(down);
+            return false;
+        }
+        if down && !state.down_taken && (typing || mods != Mods::default()) {
+            state.seen_up = false;
+        }
+        let v = state.on_key(down, true);
+        if v.press {
+            if self.steps.len() >= EVENTS_MAX {
+                self.steps.pop_front();
+            }
+            self.steps.push_back(key);
+        }
+        v.swallow
+    }
+}
+
+static HISTORY: Mutex<Option<HistoryKeys>> = Mutex::new(None);
+
+fn history_taken(kb: &KBDLLHOOKSTRUCT, msg: u32, typing: bool) -> bool {
+    let Some(key) = HistoryKey::of_vk(kb.vkCode) else { return false };
+    let down = match msg {
+        WM_KEYDOWN | WM_SYSKEYDOWN => true,
+        WM_KEYUP | WM_SYSKEYUP => false,
+        _ => return false,
+    };
+    let mut history = HISTORY.lock().unwrap_or_else(|p| p.into_inner());
+    history.as_mut().is_some_and(|h| h.on_key(key, down, typing, mods_now(kb.flags.0), responsive()))
+}
+
 /// The session's keys, as the hook sees them.
 #[derive(Debug, Default)]
 pub struct AnnotKeys {
@@ -292,14 +354,15 @@ impl AnnotKeys {
 
 static ANNOT: Mutex<Option<AnnotKeys>> = Mutex::new(None);
 
-/// The mode now, 0 when the interface thread has stopped beating (the hook then takes nothing).
+/// Both history and annotation shortcuts fail open if the interface thread has stopped beating.
+fn responsive() -> bool {
+    let age = unsafe { GetTickCount64() }.saturating_sub(BEAT.load(Ordering::Acquire));
+    age <= BEAT_MAX_MS
+}
+
 fn live_mode() -> u8 {
     let mode = MODE.load(Ordering::Acquire);
-    if mode == 0 {
-        return 0;
-    }
-    let age = unsafe { GetTickCount64() }.saturating_sub(BEAT.load(Ordering::Acquire));
-    if age > BEAT_MAX_MS { 0 } else { mode }
+    if mode != 0 && responsive() { mode } else { 0 }
 }
 
 /// The interface thread says it is alive. The session's timer calls this every few milliseconds.
@@ -381,9 +444,16 @@ unsafe fn annot_taken(mode: u8, wp: WPARAM, lp: LPARAM) -> bool {
 unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 && lp.0 != 0 {
         let mode = live_mode();
+        // SAFETY: the system supplies a KBDLLHOOKSTRUCT for this callback.
+        let kb = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
+        let history = history_taken(kb, wp.0 as u32, mode == 2);
+        if history && (mode == 0 || matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN)) {
+            return LRESULT(1);
+        }
         if mode != 0 {
+            // A key held while the editor opened is marked down there too. Let it see the release.
             // SAFETY: `lp` is what the system gave a low-level keyboard hook
-            if unsafe { annot_taken(mode, wp, lp) } {
+            if unsafe { annot_taken(mode, wp, lp) } || history {
                 return LRESULT(1);
             }
             return unsafe { CallNextHookEx(None, code, wp, lp) };
@@ -403,6 +473,28 @@ pub struct KeyGrab {
 }
 
 impl KeyGrab {
+    /// Only a capture session with editable history enabled asks for comma and period.
+    pub fn enable_history(&self) {
+        if cfg!(debug_assertions) && std::env::var_os("HYPERSNIP_TEST").is_some() {
+            return;
+        }
+        beat();
+        *HISTORY.lock().unwrap_or_else(|p| p.into_inner()) = Some(HistoryKeys::new(key_down_now));
+    }
+
+    /// Poll once per session tick, including while a previous snip is being loaded.
+    pub fn take_history(&self) -> Vec<HistoryKey> {
+        beat();
+        HISTORY.lock().unwrap_or_else(|p| p.into_inner()).as_mut().map(|h| h.steps.drain(..).collect()).unwrap_or_default()
+    }
+
+    /// Returning from a past snip to selection discards editor shortcuts from the old picture.
+    pub fn end_annotate(&self) {
+        *STATE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Key::ALL.map(|k| KeyState::new(key_down_now(k.vk()))));
+        PRESSED.store(0, Ordering::Release);
+        end_annotate();
+    }
+
     /// INSTALLS A SYSTEM-WIDE KEYBOARD HOOK for the three keys. `None` when it could not be installed (the snip then looks at the
     /// keyboard's state for Escape, which also reaches the program underneath, and has no Tab or F) or when one is already running.
     pub fn start() -> Option<KeyGrab> {
@@ -483,6 +575,7 @@ fn end_annotate() {
 impl Drop for KeyGrab {
     fn drop(&mut self) {
         // the keys stop being taken first, then the thread ends
+        *HISTORY.lock().unwrap_or_else(|p| p.into_inner()) = None;
         end_annotate();
         *STATE.lock().unwrap_or_else(|p| p.into_inner()) = None;
         unsafe {
@@ -609,6 +702,57 @@ mod tests {
     }
     fn ctrl() -> Mods {
         Mods { ctrl: true, ..Default::default() }
+    }
+
+    #[test]
+    fn history_keeps_the_order_and_number_of_taps_without_counting_a_held_key_twice() {
+        use HistoryKey::{Next, Previous};
+        let mut h = HistoryKeys::new(|_| false);
+        assert_eq!(HistoryKey::of_vk(0xBC), Some(Previous));
+        assert_eq!(HistoryKey::of_vk(0xBE), Some(Next));
+        assert_eq!(HistoryKey::of_vk(0x6E), None, "the numpad decimal key does not navigate");
+        for key in [Previous, Previous, Next, Previous] {
+            assert!(h.on_key(key, true, false, plain(), true));
+            assert!(h.on_key(key, true, true, plain(), true), "still held when text editing begins");
+            assert!(h.on_key(key, false, true, ctrl(), true));
+        }
+        assert_eq!(h.steps, [Previous, Previous, Next, Previous]);
+    }
+
+    #[test]
+    fn history_leaves_punctuation_for_the_text_tool() {
+        use crate::annot::input::{command, Command};
+        let mut h = HistoryKeys::new(|_| false);
+        let mut annot = AnnotKeys::new(|_| false);
+        for (vk, shift, text) in [(0xBC, false, ","), (0xBE, false, "."), (0xBC, true, "<"), (0xBE, true, ">")] {
+            let m = Mods { shift, ..plain() };
+            let key = HistoryKey::of_vk(vk).unwrap();
+            assert!(!h.on_key(key, true, true, m, true));
+            assert!(annot.on_key(true, vk, true, m, || text.to_string()));
+            assert_eq!(command(&annot.events.pop_front().unwrap(), true), Some(Command::Type(text.into())));
+            assert!(!h.on_key(key, true, false, plain(), true), "a text repeat stays text across a mode switch");
+            assert!(!h.on_key(key, false, false, plain(), true));
+            assert!(annot.on_key(false, vk, false, plain(), String::new));
+        }
+        assert!(h.steps.is_empty());
+    }
+
+    #[test]
+    fn history_ignores_chords_preheld_keys_and_stalled_sessions() {
+        let key = HistoryKey::Previous;
+        let mut h = HistoryKeys::new(|vk| vk == 0xBC);
+        assert!(!h.on_key(key, true, false, plain(), true));
+        assert!(!h.on_key(key, false, false, plain(), true));
+        for m in [ctrl(), Mods { shift: true, ..plain() }, Mods { alt: true, ..plain() }, Mods { win: true, ..plain() }, Mods { altgr: true, ..plain() }] {
+            assert!(!h.on_key(key, true, false, m, true));
+            assert!(!h.on_key(key, true, false, plain(), true));
+            assert!(!h.on_key(key, false, false, plain(), true));
+        }
+        assert!(!h.on_key(key, true, false, plain(), false));
+        assert!(!h.on_key(key, false, false, plain(), true));
+        assert!(h.steps.is_empty());
+        assert!(h.on_key(key, true, false, plain(), true));
+        assert_eq!(h.steps, [key]);
     }
 
     #[test]

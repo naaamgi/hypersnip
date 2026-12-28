@@ -1,8 +1,8 @@
 //! A click on hypersnip's Windows notification, also once it sits in the notification centre. The popup's click opened the snip
-//! through the `hypersnip:` address, but a click in the notification centre did nothing (Discord, 2026-12-20): Windows activates an
+//! through the `hypersnip-history:` address, but a click in the notification centre did nothing (Discord, 2026-12-20): Windows activates an
 //! unpackaged program's notification from there only through the COM activator its AppUserModelID names (`CustomActivator`, the
 //! way the Windows App SDK registers unpackaged apps). So the ID names [`CLSID`], whose `LocalServer32` is this program with
-//! [`ARG`]; Windows starts it, and [`receive`] hands it the toast's `launch` text (`hypersnip:snip/<id>`), which then goes the way
+//! [`ARG`]; Windows starts it, and [`receive`] hands it the toast's `launch` text (`hypersnip-history:snip/<id>`), which then goes the way
 //! of `--open`.
 
 use std::sync::mpsc;
@@ -17,12 +17,12 @@ use windows::Win32::UI::Notifications::{INotificationActivationCallback, INotifi
 use windows::core::{BOOL, GUID, IUnknown, Interface, PCWSTR, Ref, implement};
 
 /// hypersnip's notification activator.
-pub const CLSID: GUID = GUID::from_u128(0xd69668b0_b015_4375_87af_a75f08d825e3);
+pub const CLSID: GUID = GUID::from_u128(0x5ae4a58c_2750_4d2f_8dc5_79b1a8e65653);
 
 /// What `LocalServer32` starts this program with (COM adds `-Embedding` after it).
 pub const ARG: &str = "--toast-activated";
 
-/// `{D69668B0-...}`, as the registry writes a CLSID.
+/// `{5AE4A58C-...}`, as the registry writes a CLSID.
 pub fn clsid_text() -> String {
     format!("{{{CLSID:?}}}")
 }
@@ -88,6 +88,6 @@ fn offer(wait: Duration) -> Option<String> {
 mod tests {
     #[test]
     fn the_clsid_is_written_as_the_registry_writes_one() {
-        assert_eq!(super::clsid_text(), "{D69668B0-B015-4375-87AF-A75F08D825E3}");
+        assert_eq!(super::clsid_text(), "{5AE4A58C-2750-4D2F-8DC5-79B1A8E65653}");
     }
 }

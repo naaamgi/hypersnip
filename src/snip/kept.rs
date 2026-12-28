@@ -2,8 +2,8 @@
 //! opens the snip again for drawing and saving when it is clicked, and that is what people expect of ours (Discord, 2026-12-20).
 //!
 //! A toast is clicked after the snip's process may have ended, so the picture has to be on the disk: a copy goes to
-//! `%TEMP%\HyperSnip\snips\<id>.<ext>`, the last [`KEEP`] of them are kept, and the toast opens `hypersnip:snip/<id>`. The address
-//! carries only a number, never a path: a web page that opens a `hypersnip:` link can show one of these snips again, nothing else.
+//! `%TEMP%\HyperSnipHistory\snips\<id>.<ext>`, the last [`KEEP`] of them are kept, and the toast opens `hypersnip-history:snip/<id>`. The address
+//! carries only a number, never a path: a web page that opens a `hypersnip-history:` link can show one of these snips again, nothing else.
 
 use std::path::{Path, PathBuf};
 
@@ -13,10 +13,10 @@ pub const KEEP: usize = 20;
 /// The formats a snip is written in, as their file extensions.
 const EXTS: [&str; 3] = ["png", "jpg", "webp"];
 
-const PREFIX: &str = "hypersnip:snip/";
+const PREFIX: &str = "hypersnip-history:snip/";
 
 pub fn dir() -> PathBuf {
-    std::env::temp_dir().join("HyperSnip").join("snips")
+    std::env::temp_dir().join("HyperSnipHistory").join("snips")
 }
 
 /// Keeps a copy of a snip's file bytes: its id and its path, or `None` when it could not be written.
@@ -93,8 +93,8 @@ mod tests {
     #[test]
     fn an_address_carries_a_number_and_nothing_else() {
         assert_eq!(parse_uri(&uri(1766234567890)), Some(1766234567890));
-        assert_eq!(parse_uri("HyperSnip:snip/12/"), Some(12));
-        for bad in ["hypersnip:snip/", "hypersnip:snip/../x", "hypersnip:snip/C:\\x.png", "hypersnip:snip/1 2", "hypersnip:other/1", "snip/1", "hypersnip:snip/99999999999999999999"] {
+        assert_eq!(parse_uri("HyperSnip-History:snip/12/"), Some(12));
+        for bad in ["hypersnip:snip/12", "hypersnip-history:snip/", "hypersnip-history:snip/../x", "hypersnip-history:snip/C:\\x.png", "hypersnip-history:snip/1 2", "hypersnip-history:other/1", "snip/1", "hypersnip-history:snip/99999999999999999999"] {
             assert_eq!(parse_uri(bad), None, "{bad}");
         }
     }

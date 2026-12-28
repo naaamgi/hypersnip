@@ -16,7 +16,7 @@ pub struct Args {
     /// `--resident`: what "Start with Windows" runs. No window opens; the process stays only to hold the hotkey, and ends at once when
     /// there is none.
     pub resident: bool,
-    /// `--open hypersnip:snip/<id>`: what a click on the Windows notification starts. Opens that kept snip again for drawing and
+    /// `--open hypersnip-history:snip/<id>`: what a click on the Windows notification starts. Opens that kept snip again for drawing and
     /// saving (in the resident HyperSnip when there is one). Only the number is taken from the address.
     pub open: Option<u64>,
     /// `--toast-activated`: started by Windows for a click on a notification (`win::activator`); the snip to open comes from it.
@@ -101,8 +101,8 @@ mod tests {
 
     #[test]
     fn open_takes_a_snip_address_and_nothing_else() {
-        assert_eq!(p(&["--open", "hypersnip:snip/42"]).open, Some(42));
-        assert_eq!(p(&["--open=hypersnip:snip/42/"]).open, Some(42));
+        assert_eq!(p(&["--open", "hypersnip-history:snip/42"]).open, Some(42));
+        assert_eq!(p(&["--open=hypersnip-history:snip/42/"]).open, Some(42));
         assert_eq!(p(&["--open", r"C:\x.png"]).open, None);
         assert_eq!(p(&["--open", "--snip"]), Args { snip: true, ..Args::default() });
     }

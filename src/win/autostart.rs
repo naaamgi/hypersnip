@@ -8,7 +8,8 @@ use windows::Win32::System::Registry::{
 use windows::core::{HSTRING, PCWSTR};
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const VALUE: &str = "HyperSnip";
+// The RustyFiles add-on manages "HyperSnip" independently.
+const VALUE: &str = "HyperSnipHistory";
 
 /// The command Windows runs at sign-in: the exe, quoted, with `--resident` so that no settings window pops up at every sign-in (a
 /// plain start opens it); the process stays only to hold the hotkey.
@@ -61,6 +62,7 @@ mod tests {
 
     #[test]
     fn the_command_quotes_the_path() {
-        assert_eq!(command_for(std::path::Path::new(r"C:\Program Files\HyperSnip\hypersnip.exe")), r#""C:\Program Files\HyperSnip\hypersnip.exe" --resident"#);
+        assert_eq!(VALUE, "HyperSnipHistory");
+        assert_eq!(command_for(std::path::Path::new(r"C:\Program Files\HyperSnipHistory\hypersnip-history.exe")), r#""C:\Program Files\HyperSnipHistory\hypersnip-history.exe" --resident"#);
     }
 }

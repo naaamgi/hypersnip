@@ -278,6 +278,49 @@ mod tests {
     }
 
     #[test]
+    fn replay_restores_the_whole_desktop_and_each_editable_mark() {
+        let (mut d, mut g) = (doc(), Gesture::default());
+        d.limit.left = -1920;
+        d.tool = Tool::Arrow;
+        drag(&mut g, &mut d, (140., 150.), (260., 150.), false);
+        d.tool = Tool::Rect;
+        drag(&mut g, &mut d, (300., 220.), (400., 300.), false);
+        d.tool = Tool::Censor;
+        drag(&mut g, &mut d, (150., 300.), (250., 360.), false);
+        d.tool = Tool::Text;
+        let caption = d.begin_text((300., 150.));
+        d.type_text("old");
+        d.finish_edit();
+        let bytes = serde_json::to_vec(&d.for_history()).unwrap();
+        let mut r: Doc = serde_json::from_slice(&bytes).unwrap();
+        assert!(r.valid_history());
+        assert_eq!(r.items, d.items);
+
+        // The top-left handle can cross the original crop and the monitor boundary.
+        drag(&mut g, &mut r, (100., 100.), (-80., 25.), false);
+        assert_eq!(r.sel, Rect::new(-80, 25, 500, 400));
+        drag(&mut g, &mut r, (200., 150.), (200., 170.), false);
+        assert_eq!(r.items[0].kind, Kind::Arrow { a: (140., 170.), b: (260., 170.) });
+        drag(&mut g, &mut r, (350., 220.), (350., 240.), false);
+        assert_eq!(r.items[1].kind, Kind::Rect(FRect::from_pts((300., 240.), (400., 320.))));
+        g.press(&mut r, (200., 330.), false);
+        g.released(&mut r, (200., 330.), false);
+        assert!(r.delete_selected());
+        assert!(r.item(d.items[2].id).is_none());
+        r.tool = Tool::Text;
+        g.press(&mut r, (302., 152.), false);
+        assert_eq!(r.editing, Some(caption));
+        r.type_text(", updated.");
+        r.finish_edit();
+        assert!(matches!(&r.item(caption).unwrap().kind, Kind::Text { text, .. } if text == "old, updated."));
+        for _ in 0..5 {
+            assert!(r.undo());
+        }
+        assert_eq!((r.sel, &r.items), (d.sel, &d.items));
+        assert!(r.redo() && r.valid_history());
+    }
+
+    #[test]
     fn a_dragged_rectangle_becomes_one_item_and_one_undo_step() {
         let (mut d, mut g) = (doc(), Gesture::default());
         d.tool = Tool::Rect;

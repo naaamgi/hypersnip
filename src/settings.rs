@@ -1,4 +1,4 @@
-//! HyperSnip's own settings, `settings.toml` in its config folder (`HYPERSNIP_CONFIG_DIR` for test copies, else `%APPDATA%\hypersnip`).
+//! Settings are separate from the store add-on (`HYPERSNIP_CONFIG_DIR` for tests, else `%APPDATA%\HyperSnipHistory`).
 //! Read key by key, so a value a newer version wrote (or a typo) falls back to its default and never throws the rest away. Everything
 //! here is off or empty by default: a fresh install copies to the clipboard and does nothing else.
 
@@ -89,6 +89,10 @@ pub struct Settings {
     pub last_save_as_dir: String,
     /// Save every snip without asking (the notice's Save button is then not offered).
     pub autosave: bool,
+    /// The original screens include everything outside the snip, so keeping them needs a separate opt-in.
+    pub history_enabled: bool,
+    /// Keep the chosen count even while history is switched off.
+    pub history_limit: usize,
     /// A region is copied as soon as it is drawn, with no annotation step (the way Snipping Tool's Win+Shift+S works). Off: the
     /// annotation bar comes up and Enter or Ctrl+C finishes the snip.
     pub instant: bool,
@@ -115,6 +119,7 @@ pub struct Settings {
 }
 
 pub const DEFAULT_QUALITY: u8 = 90;
+pub const MAX_HISTORY_LIMIT: usize = 100;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -122,6 +127,8 @@ impl Default for Settings {
             save_dir: String::new(),
             last_save_as_dir: String::new(),
             autosave: false,
+            history_enabled: false,
+            history_limit: 20,
             instant: false,
             format: Format::Png,
             quality: DEFAULT_QUALITY,
@@ -140,6 +147,11 @@ impl Default for Settings {
 impl Global for Settings {}
 
 impl Settings {
+    /// Zero suspends history. It never asks the store to erase existing records.
+    pub fn active_history_limit(&self) -> usize {
+        if self.history_enabled { self.history_limit.clamp(1, MAX_HISTORY_LIMIT) } else { 0 }
+    }
+
     pub fn parse(text: &str) -> Result<Settings, String> {
         let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
         let mut s = Settings::default();
@@ -151,6 +163,15 @@ impl Settings {
         }
         if let Some(v) = table.get("autosave").and_then(|v| v.as_bool()) {
             s.autosave = v;
+        }
+        if let Some(v) = table.get("history_enabled").and_then(|v| v.as_bool()) {
+            s.history_enabled = v;
+        }
+        // Ignore invalid counts so a typo like -1 never prunes history to a single snip.
+        if let Some(n) = table.get("history_limit").and_then(|v| v.as_integer())
+            && n > 0
+        {
+            s.history_limit = n.min(MAX_HISTORY_LIMIT as i64) as usize;
         }
         if let Some(v) = table.get("instant").and_then(|v| v.as_bool()) {
             s.instant = v;
@@ -198,6 +219,8 @@ impl Settings {
             t.insert("last_save_as_dir".into(), self.last_save_as_dir.clone().into());
         }
         t.insert("autosave".into(), self.autosave.into());
+        t.insert("history_enabled".into(), self.history_enabled.into());
+        t.insert("history_limit".into(), (self.history_limit as i64).into());
         t.insert("instant".into(), self.instant.into());
         t.insert("format".into(), self.format.code().into());
         t.insert("quality".into(), i64::from(self.quality).into());
@@ -240,7 +263,7 @@ pub fn config_dir() -> Option<PathBuf> {
 fn config_dir_from(override_dir: Option<std::ffi::OsString>, appdata: Option<std::ffi::OsString>) -> Option<PathBuf> {
     match override_dir.filter(|d| !d.is_empty()) {
         Some(d) => Some(PathBuf::from(d)),
-        None => appdata.filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join("hypersnip")),
+        None => appdata.filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join("HyperSnipHistory")),
     }
 }
 
@@ -320,8 +343,31 @@ mod tests {
 
     #[test]
     fn it_round_trips() {
-        let s = Settings { save_dir: r"D:\shots".into(), last_save_as_dir: r"E:\other".into(), autosave: true, instant: true, format: Format::Jpeg, quality: 72, hotkey: "Ctrl+Alt+S".into(), start_with_windows: true, after_snip: AfterSnip::Windows, sound: false, gif_seconds: 15, ocr_language: "en-US".into(), auto_ocr: true, pin_borderless: true };
+        let s = Settings { save_dir: r"D:\shots".into(), last_save_as_dir: r"E:\other".into(), autosave: true, history_enabled: true, history_limit: 17, instant: true, format: Format::Jpeg, quality: 72, hotkey: "Ctrl+Alt+S".into(), start_with_windows: true, after_snip: AfterSnip::Windows, sound: false, gif_seconds: 15, ocr_language: "en-US".into(), auto_ocr: true, pin_borderless: true };
         assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
+    }
+
+    #[test]
+    fn editable_history_is_opt_in_and_keeps_its_limit_when_paused() {
+        let mut s = Settings::parse("autosave = true\ninstant = true").unwrap();
+        assert_eq!(s.active_history_limit(), 0, "an older config did not opt into full-screen history");
+        assert_eq!(s.history_limit, 20);
+        s.history_limit = 1;
+        let mut loaded = Settings::parse(&s.to_toml()).unwrap();
+        assert_eq!(loaded.active_history_limit(), 0);
+        loaded.history_enabled = true;
+        assert_eq!(loaded.active_history_limit(), 1);
+        assert!(loaded.autosave && loaded.instant);
+    }
+
+    #[test]
+    fn an_invalid_limit_never_requests_deletion_of_everything() {
+        for value in ["0", "-999", "false", "\"one\""] {
+            let s = Settings::parse(&format!("history_enabled = true\nhistory_limit = {value}")).unwrap();
+            assert_eq!(s.active_history_limit(), 20);
+        }
+        assert_eq!(Settings::parse("history_limit = 123456").unwrap().history_limit, MAX_HISTORY_LIMIT);
+        assert_eq!(Settings::parse("history_enabled = 1").unwrap().active_history_limit(), 0);
     }
 
     #[test]
@@ -357,7 +403,7 @@ mod tests {
     #[test]
     fn the_test_folder_wins_over_appdata() {
         assert_eq!(config_dir_from(Some(r"D:\cfg".into()), Some(r"C:\Roaming".into())), Some(PathBuf::from(r"D:\cfg")));
-        assert_eq!(config_dir_from(Some("".into()), Some(r"C:\Roaming".into())), Some(PathBuf::from(r"C:\Roaming\hypersnip")));
+        assert_eq!(config_dir_from(Some("".into()), Some(r"C:\Roaming".into())), Some(PathBuf::from(r"C:\Roaming\HyperSnipHistory")));
         assert_eq!(config_dir_from(None, None), None);
     }
 

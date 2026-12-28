@@ -9,11 +9,12 @@
 //! the screen it was drawn on and is exactly that many pixels in the file.
 
 use crate::rect::Rect;
+use serde::{Deserialize, Serialize};
 
 pub type PtF = (f32, f32);
 
 /// A rectangle in `f32`, normalised (`l <= r`, `t <= b`) by [`FRect::from_pts`].
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct FRect {
     pub l: f32,
     pub t: f32,
@@ -57,7 +58,7 @@ impl FRect {
 }
 
 /// An opaque colour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Color(pub u8, pub u8, pub u8);
 
 impl Color {
@@ -128,7 +129,7 @@ impl Tool {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CensorMode {
     #[default]
     Pixelate,
@@ -136,7 +137,7 @@ pub enum CensorMode {
     Solid,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Kind {
     Arrow { a: PtF, b: PtF },
     Line { a: PtF, b: PtF },
@@ -151,7 +152,7 @@ pub enum Kind {
     Spotlight(FRect),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: u32,
     pub kind: Kind,
@@ -564,7 +565,7 @@ pub fn subtract_rects(outer: FRect, holes: &[FRect]) -> Vec<FRect> {
 // ------------------------------------------------------------------------------------------------------------------ the document
 
 /// One state of the history: what an undo brings back.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Snap {
     sel: Rect,
     items: Vec<Item>,
@@ -573,7 +574,7 @@ struct Snap {
 
 const HISTORY: usize = 100;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Doc {
     /// The snip's rectangle in the virtual screen.
     pub sel: Rect,
@@ -583,7 +584,9 @@ pub struct Doc {
     pub unit: f32,
     pub items: Vec<Item>,
     next_id: u32,
+    #[serde(skip)]
     pub selected: Option<u32>,
+    #[serde(skip)]
     pub tool: Tool,
     pub color: Color,
     /// The colour the picker took last (the "custom" swatch).
@@ -594,12 +597,16 @@ pub struct Doc {
     /// Whether consecutive numbered markers (`1 -> 2 -> 3`) are linked with dashed connector arrows.
     pub connect_steps: bool,
     /// The item being drawn now (not in `items` until the button comes up).
+    #[serde(skip)]
     pub draft: Option<Item>,
     /// The rectangle the crop tool is dragging (the snip's rectangle becomes it when the button comes up).
+    #[serde(skip)]
     pub crop_draft: Option<FRect>,
     /// The text item being typed into.
+    #[serde(skip)]
     pub editing: Option<u32>,
     /// The text item being edited was made by this edit (an empty one is dropped, and the history entry of its making with it).
+    #[serde(skip)]
     edit_fresh: bool,
     undo: Vec<Snap>,
     redo: Vec<Snap>,
@@ -628,6 +635,34 @@ impl Doc {
             undo: Vec::new(),
             redo: Vec::new(),
         }
+    }
+
+    /// A recalled snip opens ready to select its old marks. A drag, an insertion
+    /// point or a pending crop belongs only to the window that created it.
+    pub fn for_history(&self) -> Doc {
+        let mut doc = self.clone();
+        doc.finish_edit();
+        doc.draft = None;
+        doc.crop_draft = None;
+        doc.selected = None;
+        doc.tool = Tool::Select;
+        doc
+    }
+
+    /// Validate every undo state before it can reach the editor. Marks may lie
+    /// outside the current crop, but every selection must fit the original desktop.
+    pub fn valid_history(&self) -> bool {
+        let valid = |sel: Rect, items: &[Item], next_id: u32| {
+            !sel.is_empty() && sel.intersect(&self.limit) == sel
+                && (1..=i32::MAX as u32).contains(&next_id)
+                && items.windows(2).all(|pair| pair[0].id < pair[1].id)
+                && items.iter().all(|item| (1..next_id).contains(&item.id) && item.valid_history())
+        };
+        valid_box(FRect::of(self.limit)) && !self.limit.is_empty()
+            && self.unit > 0.0 && self.unit <= 16.0 && self.size < STROKES.len()
+            && self.undo.len() + self.redo.len() <= HISTORY
+            && valid(self.sel, &self.items, self.next_id)
+            && self.undo.iter().chain(&self.redo).all(|s| valid(s.sel, &s.items, s.next_id))
     }
 
     /// The reach of a click on a thin thing, device px.
@@ -958,8 +993,10 @@ impl Doc {
             if self.selected == Some(id) {
                 self.selected = None;
             }
-            // (nothing came of the edit: no step to undo)
-            self.undo.pop();
+            // Clearing a caption on a recalled snip is a deletion the user can undo.
+            if self.edit_fresh {
+                self.undo.pop();
+            }
         } else if !self.edit_fresh {
             // an edit that changed nothing is not a step either
             if let (Some(snap), Some(now)) = (self.undo.last(), self.item(id))
@@ -969,6 +1006,31 @@ impl Doc {
             }
         }
         self.edit_fresh = false;
+    }
+}
+
+// Reject non-finite and unreasonable on-disk coordinates before pixel arithmetic.
+// Leave room for monitors to the left of the primary and strokes dragged off screen.
+fn valid_point((x, y): PtF) -> bool {
+    x.abs() <= 1_000_000.0 && y.abs() <= 1_000_000.0
+}
+
+fn valid_box(r: FRect) -> bool {
+    valid_point((r.l, r.t)) && valid_point((r.r, r.b)) && r.l <= r.r && r.t <= r.b
+}
+
+impl Item {
+    fn valid_history(&self) -> bool {
+        let extent = |p: PtF| valid_point(p) && p.0 >= 0.0 && p.1 >= 0.0;
+        self.width > 0.0 && self.width <= 512.0 && match &self.kind {
+            Kind::Arrow { a, b } | Kind::Line { a, b } => valid_point(*a) && valid_point(*b),
+            Kind::Rect(r) | Kind::Ellipse(r) | Kind::Censor { r, .. } | Kind::Spotlight(r) => valid_box(*r),
+            Kind::Text { at, ext, .. } => valid_point(*at) && extent(*ext),
+            Kind::Pencil(points) | Kind::Marker(points) => points.len() >= 2 && points.iter().copied().all(valid_point),
+            Kind::Number { at, n, arrow, label_ext, .. } => {
+                (1..=i32::MAX as u32).contains(n) && valid_point(*at) && arrow.is_none_or(valid_point) && extent(*label_ext)
+            }
+        }
     }
 }
 
@@ -1000,6 +1062,52 @@ mod tests {
         d.tool = Tool::Rect;
         let it = d.new_item(Kind::Rect(r));
         d.add(it)
+    }
+
+    #[test]
+    fn history_keeps_finished_text_and_undo_but_no_in_progress_tools() {
+        let mut source = doc();
+        source.tool = Tool::Text;
+        let id = source.begin_text((200., 200.));
+        let caption = "설명, v1.";
+        source.type_text(caption);
+        let mut d = source.for_history();
+        assert_eq!(source.editing, Some(id));
+        assert!(d.editing.is_none() && d.selected.is_none());
+        assert_eq!(d.tool, Tool::Select);
+        d.edit_text(id);
+        for _ in caption.chars() {
+            assert!(d.backspace());
+        }
+        d.finish_edit();
+        assert!(d.item(id).is_none());
+        assert!(d.undo());
+        let mut restored: Doc = serde_json::from_slice(&serde_json::to_vec(&d.for_history()).unwrap()).unwrap();
+        assert!(restored.valid_history());
+        assert_eq!(restored.items, source.items);
+        assert!(restored.redo() && restored.item(id).is_none());
+        assert!(restored.undo() && restored.undo() && restored.items.is_empty());
+    }
+
+    #[test]
+    fn history_rejects_bad_coordinates_ids_and_invalid_undo_and_redo_states() {
+        let mut d = doc();
+        let r = FRect::from_pts((110., 110.), (170., 170.));
+        rect_item(&mut d, r);
+        rect_item(&mut d, r);
+        assert!(d.valid_history());
+        d.items[1].id = d.items[0].id;
+        assert!(!d.valid_history());
+        d.items[1].id = 2;
+        d.items[0].width = f32::NAN;
+        assert!(!d.valid_history());
+        d.items[0].width = 4.;
+        d.undo[0].sel.left = i32::MIN;
+        assert!(!d.valid_history());
+        d.undo[0].sel = d.sel;
+        assert!(d.undo() && d.valid_history());
+        d.redo[0].next_id = u32::MAX;
+        assert!(!d.valid_history());
     }
 
     #[test]

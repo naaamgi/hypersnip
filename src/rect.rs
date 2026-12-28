@@ -2,7 +2,7 @@
 //! or above the primary one. (The same type rustyfiles' `rf-core` has; HyperSnip does not depend on it.)
 
 /// `right` and `bottom` are exclusive, like Win32's `RECT`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     pub left: i32,
     pub top: i32,

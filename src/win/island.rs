@@ -87,6 +87,11 @@ pub fn pipe_name(session: u32) -> String {
 /// Offers `n` to the island; true when the island showed it. Waits at most about [`WAIT`] (the exchange runs on a thread of its own
 /// that is left behind if the island does not answer). Blocking: call it from a worker thread.
 pub fn offer(n: &Notice) -> bool {
+    // The Dock routes a snip click to its own installed add-on. A snip saved by
+    // this copy is only in our cache, so show our own notice in that case.
+    if n.open.as_deref().and_then(crate::snip::kept::parse_uri).is_some() {
+        return false;
+    }
     // (a scripted test run or a test copy must not put its notices on the user's own island)
     if std::env::var_os("HYPERSNIP_NO_ISLAND").is_some_and(|v| v == "1") {
         return false;
@@ -169,6 +174,12 @@ fn exchange(name: &str, bytes: &[u8]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_clicks_stay_in_this_app() {
+        let n = Notice { title: "Copied".into(), subtitle: String::new(), icon: "copy", open: Some(crate::snip::kept::uri(7)), ms: 4000, actions: Vec::new() };
+        assert!(!offer(&n));
+    }
 
     #[test]
     fn the_line_is_one_json_object_with_the_contract_fields() {

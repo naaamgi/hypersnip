@@ -81,6 +81,33 @@ pub fn autosave() -> &'static str {
 pub fn autosave_hint() -> &'static str {
     t!("Off: a snip is only copied to the clipboard, and its notice offers Save")
 }
+pub fn history_enabled() -> &'static str {
+    t!("Editable snip history")
+}
+pub fn history_enabled_hint() -> &'static str {
+    t!("Saves the entire screen, including areas outside your selection, and your edits on this PC. Press , for older snips and . for newer ones. Turning this off keeps existing records.")
+}
+pub fn history_limit() -> &'static str {
+    t!("Maximum history entries")
+}
+pub fn history_limit_hint() -> &'static str {
+    t!("Lowering the limit removes the oldest records when you click Apply. Images saved separately are kept.")
+}
+pub fn history_apply() -> &'static str {
+    t!("Apply")
+}
+pub fn history_settings_failed() -> &'static str {
+    t!("Could not save history settings. Try again.")
+}
+pub fn history_failed() -> &'static str {
+    t!("Could not save editable snip history")
+}
+pub fn history_unavailable() -> &'static str {
+    t!("No snips available for this display layout")
+}
+pub fn history_loading() -> &'static str {
+    t!("Opening snip history…")
+}
 pub fn sound() -> &'static str {
     t!("Play a sound when a snip is done")
 }

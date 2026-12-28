@@ -1,7 +1,7 @@
 //! `hypersnip.exe --copy <address>`: puts a snip or a GIF on the clipboard again, without a window. rustyfiles' HyperIsland starts it
 //! for the Copy button of hypersnip's notice (`win::island`). The addresses:
 //!
-//! * `hypersnip:snip/<id>`: a kept snip (`kept`), the picture as the snip itself puts it on the clipboard (PNG, `CF_DIBV5`, `CF_DIB`);
+//! * `hypersnip-history:snip/<id>`: a kept snip (`kept`), the picture as the snip itself puts it on the clipboard (PNG, `CF_DIBV5`, `CF_DIB`);
 //! * `hypersnip:file/<path>`: a GIF recording, the path percent-encoded; the file goes on the clipboard as a file (`CF_HDROP`), the
 //!   way the recording itself does. Only an absolute path to an existing `.gif` is taken: the address comes from outside the process.
 
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn only_a_snip_number_or_an_absolute_gif_is_taken() {
-        assert_eq!(parse("hypersnip:snip/42"), Some(Target::Snip(42)));
+        assert_eq!(parse("hypersnip-history:snip/42"), Some(Target::Snip(42)));
         for bad in [
             "hypersnip:file/x.gif",
             "hypersnip:file/C%3A%5Ca.exe",

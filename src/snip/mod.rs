@@ -14,7 +14,7 @@
 //! | `hdr.rs` | the monitors with HDR on, their white level and their picture in half floats (a capture session) | by a run |
 //! | `tone.rs` | those half floats as the sRGB bytes of a snip | pure |
 //! | `keys.rs` | Escape, Tab and F, and while annotating the tool, text and edit keys, taken away from the program under the overlay (a hook for those keys, only while the overlay is up) | the pure state machine and the decision |
-//! | `kept.rs` | the copies a Windows notification opens again, and the `hypersnip:snip/<id>` address it opens | a folder of the test's own; the address parser |
+//! | `kept.rs` | the copies a Windows notification opens again, and the `hypersnip-history:snip/<id>` address it opens | a folder of the test's own; the address parser |
 //! | `copy.rs` | `--copy <address>`: a kept snip or a GIF on the clipboard again, without a window (HyperIsland's Copy button) | the address parser |
 //! | `gif.rs` | the short GIF recording of a region: the frames taken fifteen times a second and written as only what changed | the pure parts (size, changed rectangle, delays) and a clip decoded again; the screen by a run |
 //! | `place.rs` | turns a toolkit window into a topmost cover of one monitor and holds its rectangle | the pure guard; the placing by a run |

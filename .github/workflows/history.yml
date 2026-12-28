@@ -1,0 +1,44 @@
+name: HyperSnip History
+on:
+  push:
+    branches: [editable-history]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_RELEASE_LTO: "off"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: history-x64
+          cache-on-failure: "true"
+      - name: Check the editor and the encrypted history store
+        run: |
+          cargo test --locked write_the_source_list -- --ignored
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Package Windows x64
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path dist
+          Copy-Item target/release/hypersnip.exe dist/hypersnip-history.exe
+          Copy-Item tools/Install-History.ps1,tools/INSTALL.md,LICENSE dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HyperSnip-History-x64
+          path: dist/
+          if-no-files-found: error
