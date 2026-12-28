@@ -66,8 +66,8 @@ pub fn snip_name() -> &'static str {
 }
 
 // The settings window
-pub fn settings_title() -> &'static str {
-    t!("hypersnip settings")
+pub fn settings_title() -> String {
+    format!("{} · History", t!("hypersnip settings"))
 }
 pub fn save_folder() -> &'static str {
     t!("Save folder")

@@ -199,7 +199,11 @@ pub fn recent() -> Result<Vec<u64>> {
 }
 
 pub fn open(id: u64, layout: &[Rect]) -> Result<Record> {
-    let file = File::open(folder()?.join(format!("{id}.hsnap")))?;
+    open_in(&folder()?, id, layout)
+}
+
+fn open_in(dir: &Path, id: u64, layout: &[Rect]) -> Result<Record> {
+    let file = File::open(dir.join(format!("{id}.hsnap")))?;
     ensure!(file.metadata()?.len() <= MAX_FILE);
     let mut data = Vec::new();
     file.take(MAX_FILE + 1).read_to_end(&mut data)?;
@@ -211,6 +215,51 @@ pub fn open(id: u64, layout: &[Rect]) -> Result<Record> {
 mod tests {
     use super::*;
     use crate::annot::model::STANDARD;
+
+    #[test]
+    fn reopen_edit_and_save_an_independent_revision_on_disk() {
+        use crate::annot::model::{FRect, Kind, Tool};
+        let dir = std::env::temp_dir().join(format!("hs-replay-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let desktop = Rect::new(0, 0, 128, 96);
+        let crop = Rect::new(16, 20, 110, 76);
+        let mut frame = Frame::filled(128, 96, [0, 0, 0, 255]);
+        frame.bgra[..4].copy_from_slice(&[32, 48, 64, 255]); // outside the crop
+        let source = Source::from_frame(desktop, frame).unwrap();
+        let mut doc = Doc::new(crop, desktop, 1., STANDARD[0]);
+        doc.tool = Tool::Arrow;
+        let arrow = doc.new_item(Kind::Arrow { a: (30., 30.), b: (56., 55.) });
+        let id = doc.add(arrow);
+        doc.tool = Tool::Text;
+        let label = doc.begin_text((60., 30.));
+        doc.type_text("설명 1");
+        commit(&dir, &encode(doc.for_history(), &[source]).unwrap(), 2).unwrap();
+
+        let first = ids(&dir).unwrap()[0];
+        let Record { mut doc, sources } = open_in(&dir, first, &[desktop]).unwrap();
+        assert_eq!(doc.sel, crop);
+        assert!(doc.undo() && doc.item(label).is_none());
+        assert!(doc.redo());
+        doc.push_undo();
+        let moved = doc.item(id).unwrap().moved((4., 8.));
+        doc.replace_item(id, moved.clone());
+        doc.edit_text(label);
+        assert!(doc.backspace() && doc.type_text("2, 수정."));
+        doc.finish_edit();
+        doc.push_undo();
+        doc.set_sel(FRect::of(desktop));
+        commit(&dir, &encode(doc.for_history(), &sources).unwrap(), 2).unwrap();
+
+        let revisions = ids(&dir).unwrap();
+        assert_eq!(revisions[1], first);
+        let mut updated = open_in(&dir, revisions[0], &[desktop]).unwrap();
+        assert_eq!(updated.doc.sel, desktop);
+        assert_eq!(&updated.sources[0].image.as_bytes(0).unwrap()[..4], &[32, 48, 64, 255]);
+        assert_eq!(updated.doc.item(id), Some(&moved));
+        assert!(matches!(&updated.doc.item(label).unwrap().kind, Kind::Text { text, .. } if text == "설명 2, 수정."));
+        assert!(updated.doc.undo() && updated.doc.sel == crop);
+        assert_ne!(open_in(&dir, first, &[desktop]).unwrap().doc.item(id), Some(&moved));
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn reopening_keeps_full_monitors_and_original_hdr_pixels() {

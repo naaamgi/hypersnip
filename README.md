@@ -1,3 +1,17 @@
+# HyperSnip History for Windows
+
+**[한국어 설치 및 업데이트 안내](tools/INSTALL.md)** · [Windows builds](https://github.com/naaamgi/hypersnip/actions/workflows/history.yml?query=branch%3Aeditable-history)
+
+This fork of [HyperSnip](https://github.com/gelenmedya/hypersnip) runs alongside RustyFiles with its own executable, preferences and Windows hotkey registration.
+Open `hypersnip-history.exe`, enable **Editable snip history**, and assign a free shortcut. To keep using `Alt+Shift+2`, release it in the original add-on first.
+
+* In the snipping overlay, press `,` for older captures and `.` for newer ones, including the live screen. Both keys still type punctuation while editing text.
+* Reopen the full desktop and original selection, resize it, edit individual annotations, undo or redo. **Enter** copies the result and respects your auto-save settings.
+* History stores the full screen **including pixels outside the crop and under redactions**. Records are protected with Windows DPAPI for the current user. Use the same monitor layout to reopen them. The limit is 1–100 records. Lowering it leaves exported images untouched.
+* Replace the fork executable to update it. Settings and history stay in separate, version-independent profile folders. Changes from upstream need to be merged into the fork.
+
+## Original project documentation
+
 <img src="assets/hypersnip-256.png" width="96" alt="hypersnip logo">
 
 # hypersnip

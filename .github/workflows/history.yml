@@ -16,6 +16,8 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: "off"
     steps:
       - uses: actions/checkout@v4
+      - name: Test installation and upgrades in an isolated profile
+        run: ./tools/Test-Install-History.ps1
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -23,10 +25,15 @@ jobs:
         with:
           key: history-x64
           cache-on-failure: "true"
-      - name: Check the editor and the encrypted history store
+      - name: Generate the translation source list
         run: |
           cargo test --locked write_the_source_list -- --ignored
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: translation-source
+          path: locales/_source.json
+      - name: Check the editor and the encrypted history store
+        run: |
           cargo test --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --locked --all-targets -- -D warnings
