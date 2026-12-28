@@ -160,6 +160,22 @@ pub fn capture_screen() -> Result<(Shot, Vec<Monitor>, Duration), String> {
 /// The capture and the window list together, the way the snip takes them (windows first would show a window that moved while the
 /// pixels were copied; the pixels first and the list right after differ by milliseconds).
 pub fn capture_all() -> Result<Captured, String> {
+    // The overlay integration test draws on a solid canvas. Never read the
+    // desktop or enumerate windows for that test, even if there is no display.
+    #[cfg(debug_assertions)]
+    if let Some(value) = std::env::var_os("HYPERSNIP_TEST_CANVAS") {
+        let shade = value.to_string_lossy().parse::<u8>().map_err(|e| e.to_string())?;
+        let monitors = monitors();
+        if monitors.is_empty() {
+            return Err("no test display".to_owned());
+        }
+        let mut shot = Shot::default();
+        for m in &monitors {
+            let frame = Frame::filled(m.rect.width() as u32, m.rect.height() as u32, [shade, shade, shade, 255]);
+            shot.parts.push((m.rect, frame));
+        }
+        return Ok(Captured { shot, monitors, windows: vec![], took: Duration::ZERO });
+    }
     let (shot, monitors, took) = capture_screen()?;
     let windows = list_windows();
     Ok(Captured { shot, monitors, windows, took })

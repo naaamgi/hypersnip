@@ -378,6 +378,60 @@
   "en": "Save every snip automatically"
  },
  {
+  "id": "5955f0a3",
+  "key": "Editable snip history",
+  "tr": "Editable snip history",
+  "en": "Editable snip history"
+ },
+ {
+  "id": "15e74759",
+  "key": "Saves the entire screen, including areas outside your selection, and your edits on this PC. Press , for older snips and . for newer ones. Turning this off keeps existing records.",
+  "tr": "Saves the entire screen, including areas outside your selection, and your edits on this PC. Press , for older snips and . for newer ones. Turning this off keeps existing records.",
+  "en": "Saves the entire screen, including areas outside your selection, and your edits on this PC. Press , for older snips and . for newer ones. Turning this off keeps existing records."
+ },
+ {
+  "id": "6af98d6d",
+  "key": "Maximum history entries",
+  "tr": "Maximum history entries",
+  "en": "Maximum history entries"
+ },
+ {
+  "id": "c552df2f",
+  "key": "Lowering the limit removes the oldest records when you click Apply. Images saved separately are kept.",
+  "tr": "Lowering the limit removes the oldest records when you click Apply. Images saved separately are kept.",
+  "en": "Lowering the limit removes the oldest records when you click Apply. Images saved separately are kept."
+ },
+ {
+  "id": "ca77bbdb",
+  "key": "Apply",
+  "tr": "Apply",
+  "en": "Apply"
+ },
+ {
+  "id": "bbcf5802",
+  "key": "Could not save history settings. Try again.",
+  "tr": "Could not save history settings. Try again.",
+  "en": "Could not save history settings. Try again."
+ },
+ {
+  "id": "7b58b248",
+  "key": "Could not save editable snip history",
+  "tr": "Could not save editable snip history",
+  "en": "Could not save editable snip history"
+ },
+ {
+  "id": "24e78937",
+  "key": "No snips available for this display layout",
+  "tr": "No snips available for this display layout",
+  "en": "No snips available for this display layout"
+ },
+ {
+  "id": "216fb757",
+  "key": "Opening snip history…",
+  "tr": "Opening snip history…",
+  "en": "Opening snip history…"
+ },
+ {
   "id": "f980765a",
   "key": "Play a sound when a snip is done",
   "tr": "Play a sound when a snip is done",

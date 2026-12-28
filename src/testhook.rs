@@ -8,6 +8,7 @@
 //! (a press, a move and a release; a fifth number 1 holds Shift), `click=X,Y`, `type=TEXT` (typed into the text being edited),
 //! `colour=R,G,B`, `size=0|1|2`, `censor=pixelate|blur|solid`, and the keys by name: `undo`, `redo`, `delete`, `esc`, `enter`
 //! (the default action), `finish` (ends the typing), `backspace`, `newline`, `copy`, `save`. Pixel coordinates are the virtual screen's.
+//! `previous` and `next` browse editable history. `HYPERSNIP_TEST_CANVAS=0..255` replaces all monitor pixels with a grey shade.
 //! Steps are separated by `;`; one runs every 1.2 seconds (`HYPERSNIP_TEST_STEP_MS` changes it).
 //! A scripted run does not take the annotation keys from the keyboard (it is driven by its steps, and the person at the keyboard
 //! keeps typing); the key hook's own decisions are tested as pure code. `HYPERSNIP_TEST_OUT=<file>` makes the finished picture be written to that file, so a run can be checked pixel by pixel. `HYPERSNIP_TEST_NOCLIP=1` swaps the clipboard for one that takes everything and keeps nothing, so a test

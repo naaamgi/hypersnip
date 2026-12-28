@@ -488,11 +488,12 @@ fn begin(captured: Captured, chosen: Option<Rect>, cx: &mut App) {
 
     // The keys: taken away from the program underneath by a hook for those keys while the overlay is up. If the hook cannot be
     // installed Escape's state is looked at instead (and the key then also reaches the other program).
-    let grab = KeyGrab::start();
+    let scripted = cfg!(debug_assertions) && std::env::var_os("HYPERSNIP_TEST").is_some();
+    let grab = if scripted { None } else { KeyGrab::start() };
     if cx.global::<Settings>().active_history_limit() > 0 && let Some(k) = &grab {
         k.enable_history();
     }
-    if grab.is_none() {
+    if !scripted && grab.is_none() {
         log::warn!("snip: the key hook could not be installed; Escape cancels but also reaches the program underneath, and Tab and F do nothing");
     }
     let started = Instant::now();

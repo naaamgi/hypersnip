@@ -49,3 +49,8 @@ jobs:
           name: HyperSnip-History-x64
           path: dist/
           if-no-files-found: error
+      - name: Reopen and edit captures in four separate overlay sessions
+        run: |
+          cargo build --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/Test-History-Overlay.ps1
